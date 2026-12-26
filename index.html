@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Ashen Relay</title>
+<style>
+  :root { --me: #4ff0d0; --foe: #ff3d6e; --ink: #f1e9df; --dim: #b7a99c; --panel: rgba(18, 20, 32, .62); }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #07080f; color: var(--ink);
+    font: 13px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; user-select: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #ov { pointer-events: none; }
+  .panel { position: fixed; background: var(--panel); border: 1px solid rgba(79, 240, 208, .28); padding: 9px 12px; backdrop-filter: blur(3px); }
+  #top { top: 14px; left: 14px; min-width: 190px; }
+  #top b { color: var(--me); font-size: 20px; font-weight: 600; }
+  #top .row { display: flex; justify-content: space-between; gap: 18px; color: var(--dim); }
+  #top .row span:last-child { color: var(--ink); }
+  #veh { bottom: 84px; left: 14px; width: 220px; }
+  #veh .name { letter-spacing: .14em; text-transform: uppercase; }
+  .bar { height: 6px; background: rgba(255, 255, 255, .13); margin-top: 6px; }
+  .bar i { display: block; height: 100%; width: 100%; background: var(--me); }
+  #foe { top: 14px; right: 14px; width: 200px; }
+  #foe .bar i { background: var(--foe); }
+  #build { bottom: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; padding: 8px; }
+  #build button.bld { border-color: rgba(191, 230, 255, .4); } #build button.msl { border-color: rgba(255, 176, 96, .6); }
+  #build { flex-wrap: nowrap; white-space: nowrap; font-size: 11.5px; }
+  #build button { all: unset; cursor: pointer; padding: 5px 8px; border: 1px solid rgba(255, 255, 255, .22); min-width: 62px; position: relative; overflow: hidden; }
+  #build button.off { opacity: .42; }
+  #build button.on { background: rgba(79, 240, 208, .22); border-color: var(--me); }
+  #build button kbd { color: var(--me); margin-right: 6px; }
+  #build button small { display: block; color: var(--dim); }
+  #build button i { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--me); width: 0; }
+  #queue { color: var(--dim); align-self: center; min-width: 70px; }
+  #brief { position: fixed; top: 300px; left: 46px; width: 270px; padding: 10px 12px; background: rgba(6, 10, 16, .72); border-left: 2px solid var(--me); color: var(--ink); pointer-events: none; }
+  #brief small { display: block; color: var(--dim); letter-spacing: .12em; font-size: 10px; margin-bottom: 5px; }
+  #brief b { font-weight: 600; } #brief .lvSEAT { color: #fff; } #brief .lvFIELD { color: var(--me); } #brief .lvMAP { color: #ffc46b; } #brief .lvALL { color: var(--foe); }
+  #brief.new { animation: briefIn .9s ease-out; }
+  @keyframes briefIn { 0% { background: rgba(79, 240, 208, .5); transform: translateX(-10px); } 100% { background: rgba(6, 10, 16, .72); transform: none; } }
+  #log { position: fixed; top: 150px; left: 14px; color: var(--ink); text-shadow: 0 1px 3px #000; pointer-events: none; }
+  #log div { transition: opacity 1s; }
+  #keys { position: fixed; right: 14px; bottom: 204px; color: var(--dim); text-align: right; text-shadow: 0 1px 3px #000; pointer-events: none; }
+  #keys kbd { color: var(--ink); }
+  .screen { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(12, 13, 26, .78); z-index: 5; }
+  .screen[hidden] { display: none; }
+  .card { max-width: 760px; padding: 22px 30px; max-height: 96vh; overflow: auto; border: 1px solid rgba(79, 240, 208, .4); background: rgba(18, 20, 32, .9); }
+  h1 { margin: 0 0 4px; font-size: 34px; letter-spacing: .3em; font-weight: 500; color: var(--me); }
+  .card p { color: var(--dim); margin: 10px 0; }
+  .card table { border-collapse: collapse; margin: 14px 0; }
+  .card td { padding: 2px 16px 2px 0; vertical-align: top; }
+  .card td:first-child { color: var(--me); white-space: nowrap; }
+  #factions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 16px 0 8px; }
+  #factions em { float: right; font-style: normal; letter-spacing: .1em; font-size: 11px; color: var(--dim); }
+  #enemy { color: var(--dim); margin-bottom: 6px; }
+  #enemy a { color: var(--dim); margin-left: 12px; text-decoration: none; padding: 2px 8px; border: 1px solid transparent; }
+  #enemy a.on { color: var(--foe); border-color: var(--foe); }
+  #hurt { position: fixed; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at center, rgba(255,40,60,0) 45%, rgba(255,40,60,.55) 100%); }
+  .bar.sh { height: 3px; margin-top: 3px; } .bar.sh i { background: #bfe6ff; }
+  #factions a { padding: 10px 12px; border: 1px solid rgba(255, 255, 255, .2); color: var(--dim); text-decoration: none; cursor: pointer; }
+  #factions a b { display: block; letter-spacing: .2em; color: var(--ink); margin-bottom: 6px; font-weight: 500; }
+  #factions a.on { border-color: var(--me); background: rgba(79, 240, 208, .08); }
+  #factions a.on b { color: var(--me); }
+  #controls { margin: 10px 0 4px; color: var(--dim); } #controls summary { cursor: pointer; color: var(--me); letter-spacing: .12em; }
+  .screen { overflow: auto; align-items: flex-start; padding: 3vh 0; box-sizing: border-box; }
+  .go { all: unset; cursor: pointer; margin-top: 12px; padding: 10px 26px; border: 1px solid var(--me); color: var(--me); letter-spacing: .2em; }
+  .go:hover { background: var(--me); color: #10131f; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<canvas id="ov"></canvas>
+<div id="hurt"></div>
+
+<div class="panel" id="top">
+  <div><b id="energy">0</b> energy <span id="income"></span></div>
+  <div class="row"><span>Pylons</span><span id="pyl"></span></div>
+  <div class="row"><span>Units</span><span id="units"></span></div>
+  <div class="row"><span>Time</span><span id="clock"></span></div>
+  <div class="row"><span>Speed</span><span id="fps"></span></div>
+</div>
+<div class="panel" id="foe"><div id="foename">Enemy</div><div class="bar"><i id="foehp"></i></div></div>
+<div class="panel" id="veh"><div class="name" id="vname">Relay</div><div class="bar"><i id="vhp"></i></div><div class="bar sh"><i id="vsh"></i></div><div id="vsub" style="color:var(--dim);margin-top:5px"></div></div>
+<div class="panel" id="build"></div>
+<div id="log"></div>
+<div id="brief" hidden></div>
+<div id="keys"><kbd>Tab</kbd> map · <kbd>F</kbd> enter unit · <kbd>R</kbd> <span class="basename">Relay</span> · <kbd>C</kbd> next unit · <kbd>E</kbd> send units here</div>
+
+<div class="screen" id="start">
+  <div class="card">
+    <h1>ASHEN RELAY</h1>
+    <p>Demo mission. One battle, three levels, one mouse wheel: the <b style="color:#fff">SEAT</b> inside a machine, the <b style="color:var(--me)">FIELD</b> above the fight, and the <b style="color:#ffc46b">MAP</b> of the whole war. Roll the wheel back to rise, forward to drop in. Ten objectives walk you through all three.</p>
+    <div id="factions"></div>
+    <div id="enemy"></div>
+    <details id="controls"><summary>All controls</summary>
+    <table>
+      <tr><td>T · G</td><td>up a level: seat → field → map · down a level, into the unit under the pointer. The wheel or a two-finger scroll does the same</td></tr>
+      <tr><td>no mouse</td><td>arrow keys look · Space fires · Shift zooms · two-finger click (or Ctrl+click) is the right button</td></tr>
+      <tr><td colspan="2" style="color:#fff;padding-top:8px">SEAT · you start in your <span class="basename"></span></td></tr>
+      <tr><td>W A S D · mouse</td><td>drive · aim · left fires · right zooms. A unit you drive hits harder and takes less damage</td></tr>
+      <tr><td>F · C · R</td><td>jump to the unit under the sight · next unit · back to your <span class="basename"></span></td></tr>
+      <tr><td>Z · M</td><td>launch a cruise missile and fly it · see-through map while driving</td></tr>
+      <tr><td colspan="2" style="color:var(--me);padding-top:8px">FIELD · above the fight, only where your units or a Radar can see</td></tr>
+      <tr><td>mouse</td><td>click or drag to select · right-click to move, or an enemy to attack · arrows or edges pan</td></tr>
+      <tr><td>A · S · Q</td><td>attack-move (then click) · stop · select the whole army</td></tr>
+      <tr><td colspan="2" style="color:#ffc46b;padding-top:8px">MAP · the whole war; the same mouse and keys as the field</td></tr>
+      <tr><td>Shift / Alt + 1–8</td><td>store the selection as a group / call it back</td></tr>
+      <tr><td colspan="2" style="color:var(--ink);padding-top:8px">EVERYWHERE</td></tr>
+      <tr><td>1 – 5</td><td>raise <span class="unitnames"></span></td></tr>
+      <tr><td>6 7 8 · X</td><td>Power Station, Radar, Gun Station, missile: at the sight in the seat, by a click in field and map</td></tr>
+      <tr><td colspan="2" style="color:var(--dim);padding-top:8px">Tab: map from anywhere · Ctrl+M: back to base, full map · N: sound · Esc: cancel</td></tr>
+    </table>
+    </details>
+    
+    <button class="go" id="go">START</button>
+  </div>
+</div>
+<div class="screen" id="end" hidden>
+  <div class="card"><h1 id="endt"></h1><p id="endp"></p><button class="go" onclick="location.reload()">PLAY AGAIN</button></div>
+</div>
+
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
+<script type="module" src="main.js"></script>
+</body>
+</html>
