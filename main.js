@@ -5,14 +5,15 @@ import { RenderPass } from './vendor/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from './vendor/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from './vendor/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from './vendor/jsm/postprocessing/ShaderPass.js';
-import { createSim, KINDS, FACTIONS, BUILDINGS, MISSILE, WORLD, WATER } from './sim.js';
+import { createSim, KINDS, FACTIONS, BUILDINGS, MISSILE, MISSIONS, DIFF, WORLD, WATER } from './sim.js';
 
 const $ = s => document.querySelector(s);
 const Q = new URLSearchParams(location.search);
 const AUTO = Q.has('auto');                       // ?auto: both sides computer-run, for checks and screenshots
 const PF = FACTIONS[Q.get('f')] ? Q.get('f') : 'foundry';                                   // the player's faction
 const EF = FACTIONS[Q.get('e')] ? Q.get('e') : PF === 'tide' ? 'foundry' : 'tide';         // the enemy's
-const sim = createSim(+(Q.get('seed') || 7), { factions: [PF, EF] });
+const MI = MISSIONS[Q.get('m')] || MISSIONS[1], LEVEL = DIFF[Q.get('d')] ? Q.get('d') : 'medium';      // the mission and the enemy commander's level
+const sim = createSim(+(Q.get('seed') || MI.seed), { factions: [PF, EF], mission: MI.id, difficulty: LEVEL });
 const DESC = {
   foundry: 'Heavy industry. Few, sturdy machines with long reach: Skiff hover tanks, Kite aircraft and the Lancer long gun.',
   drift: 'Salt-flat nomads under sail. Fast and fragile, they hit hard and slowly: Runner skimmers, Shrike rocket planes and the Howl, which lobs shells over hills.',
@@ -669,7 +670,7 @@ function fxFrame(dt, now) {
 // ---------- world dressing ----------
 // Things that make the flats feel inhabited: glowing reeds on the shore, crystals, stones, rim spires, flying creatures,
 // clouds, an aurora, a ringed planet, wrecks and scorch marks. None of it affects the rules.
-const lifeRnd = (s => () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; })(991 + (+(Q.get('seed') || 7)));
+const lifeRnd = (s => () => { s = (s + 0x6D2B79F5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; })(991 + (+(Q.get('seed') || MI.seed)));
 const clearOfSites = (x, z, r) => sim.relays.every(b => Math.hypot(b.home.x - x, b.home.z - z) > r + 90) && S.pylons.every(p => Math.hypot(p.x - x, p.z - z) > r);
 const uTime = { value: 0 };
 function scatter(mesh, count, pick, each) {
@@ -1209,6 +1210,10 @@ for (const el of document.querySelectorAll('.unitnames')) el.textContent = FAC[0
 {
   const link = (key, id) => { const q = new URLSearchParams(location.search); q.set(key, id); return '?' + q; };
   $('#factions').innerHTML = Object.values(FACTIONS).map(F => `<a href="${link('f', F.id)}" class="${F.id === PF ? 'on' : ''}"><b>${F.name.toUpperCase()}<em>${F.human ? 'human' : 'alien'}</em></b><span>${DESC[F.id]} Up to ${F.cap} units.</span></a>`).join('');
+  const mmss = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+  const goalText = M => M.type === 'hold' ? `Hold pylon ${M.pylons.map(i => 'ABCDE'[i]).join(' and ')} for ${mmss(M.need)} in total, or destroy the enemy base. The enemy is trying to do the same.` : 'Destroy the enemy base.';
+  $('#missions').innerHTML = Object.values(MISSIONS).map(M => `<a href="${link('m', M.id)}" class="${M.id === MI.id ? 'on' : ''}"><b>MISSION ${M.id} · ${M.name.toUpperCase()}</b><span>${goalText(M)}</span></a>`).join('');
+  $('#level').innerHTML = 'Enemy commander: ' + [['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard']].map(([k, n]) => `<a href="${link('d', k)}" class="${k === LEVEL ? 'on' : ''}">${n}</a>`).join('');
   $('#enemy').innerHTML = 'Enemy: ' + Object.values(FACTIONS).map(F => `<a href="${link('e', F.id)}" class="${F.id === EF ? 'on' : ''}">${F.name}</a>`).join('');
 }
 $('#go').addEventListener('click', () => {
@@ -1254,6 +1259,11 @@ function handleEvents() {
     }
     else if (e.t === 'spawn' && e.team === 0) { say(`${KINDS[e.kind].name} ready`); blast(e.x, e.y, e.z, 16, 0.5, TC[0]); sfx.ready(e); }
     else if (e.t === 'shield') { bubble(e); sfx.shield(e); }
+    else if (e.t === 'holder') {
+      if (e.team === 0) { say('You hold the objective: your clock is running', TCSS[0]); sfx.chime(); }
+      else if (e.team === 1) { say('The enemy holds the objective: their clock is running!', TCSS[1]); sfx.siren(); }
+      else say(e.was === 0 ? 'You lost the objective: your clock has stopped' : 'The enemy lost the objective', '#ffb9a0');
+    }
     else if (e.t === 'cap') {
       const n = 'ABCDE'[e.i]; fxCapture(S.pylons[e.i], e.owner);
       if (e.owner === 0) { say(`Pylon ${n} captured`, TCSS[0]); sfx.chime(); }
@@ -1429,7 +1439,7 @@ function drawSeat(cur, dt, now) {
   for (let d = 0; d < 360; d += 15) { let a = d * Math.PI / 180 - hdg; a = Math.atan2(Math.sin(a), Math.cos(a)); const x = cx + a * px; if (Math.abs(x - cx) > tw) continue; seg(x, ty + 10, x, ty + (d % 45 ? 5 : 1)); if (d % 45 === 0) label(['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][d / 45], x, ty - 8, d % 90 ? HUDD : HUDC); }
   ink(HUDD, 1);
   const pip = (x, z, text, color) => { let a = bearing(x - cur.x, z - cur.z) - hdg; a = Math.atan2(Math.sin(a), Math.cos(a)); const sx = cx + clamp(a * px, -tw, tw); label(text, sx, ty + 26, color, 'center', 10); };
-  for (const p of S.pylons) pip(p.x, p.z, 'ABCDE'[p.i], p.owner < 0 ? NEUTRAL : TCSS[p.owner]);
+  for (const p of S.pylons) pip(p.x, p.z, OBJ.has(p.i) ? `[${'ABCDE'[p.i]}]` : 'ABCDE'[p.i], OBJ.has(p.i) ? AMBER : p.owner < 0 ? NEUTRAL : TCSS[p.owner]);
   pip(sim.relays[1].x, sim.relays[1].z, '◆', TCSS[1]); if (!K.base) pip(sim.relays[0].x, sim.relays[0].z, '◆', TCSS[0]);
   label(String(Math.round(((hdg * 57.3) % 360 + 360) % 360)).padStart(3, '0'), cx, ty + 44, HUDC, 'center', 12);
   // speed and height, for everything that moves
@@ -1463,6 +1473,7 @@ function drawSeat(cur, dt, now) {
   if (jumpT > 0) { jumpT = Math.max(0, jumpT - dt * 2.8); const k = jumpT * jumpT; ctx.fillStyle = `rgba(170,255,238,${k * 0.32})`; ctx.fillRect(0, 0, W, H); ctx.fillStyle = `rgba(4,8,12,${Math.min(1, k * 1.6)})`; ctx.fillRect(0, 0, W, H * 0.5 * k); ctx.fillRect(0, H - H * 0.5 * k, W, H * 0.5 * k); if (jumpT > 0.2) label(`SEAT · ${K.name.toUpperCase()}`, cx, cy - 150, '#fff', 'center', 16); }
 }
 
+const OBJ = new Set(S.mission.type === 'hold' ? S.mission.pylons : []);
 const KEYS_CMD = 'FIELD · <kbd>G</kbd> down to a seat · <kbd>T</kbd> up to the map · <kbd>drag</kbd> select · <kbd>right-click</kbd> move · <kbd>A</kbd> attack-move · <kbd>S</kbd> stop · <kbd>F</kbd> take a seat · <kbd>B</kbd> back to your seat';
 const KEYS_UNIT = 'SEAT · <kbd>T</kbd> up to the field · <kbd>M</kbd> see-through map · <kbd>Tab</kbd> orders · <kbd>F</kbd> enter unit · <kbd>C</kbd> next unit · <kbd>R</kbd> base · <kbd>E</kbd> send units here · <kbd>V</kbd> camera · <kbd>Z</kbd> fly a missile';
 const ov = $('#ov'), ctx = ov.getContext('2d');
@@ -1531,6 +1542,7 @@ function drawMap(R, full, see) {
     ctx.beginPath(); ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath(); ctx.fill(); ctx.stroke();
     if (p.p && Math.abs(p.p) < 1) { ctx.strokeStyle = TCSS[p.p > 0 ? 0 : 1]; ctx.beginPath(); ctx.arc(x, y, r + 3, -Math.PI / 2, -Math.PI / 2 + Math.abs(p.p) * Math.PI * 2); ctx.stroke(); }
     if (full) { ctx.fillStyle = c; ctx.fillText('ABCDE'[p.i], x, y + 1); }
+    if (OBJ.has(p.i)) { ctx.strokeStyle = AMBER; ctx.lineWidth = 1.5; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.arc(x, y, r + (full ? 11 : 6), 0, 7); ctx.stroke(); ctx.setLineDash([]); if (full) { ctx.fillStyle = AMBER; ctx.fillText('OBJECTIVE', x, y - r - 20); } }
   }
   for (const e of S.ents) {
     if (e.team === 1 && !sim.sees(0, e)) continue;        // enemies show only near your units or inside Radar range
@@ -1584,6 +1596,7 @@ function drawOverlay(dt) {
     ctx.fillStyle = c; ctx.fillText('ABCDE'[p.i], s.x, s.y + 1);
     if (p.p && Math.abs(p.p) < 1) { ctx.strokeStyle = TCSS[p.p > 0 ? 0 : 1]; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(s.x, s.y, 15, -Math.PI / 2, -Math.PI / 2 + Math.abs(p.p) * Math.PI * 2); ctx.stroke(); }
     ctx.fillStyle = 'rgba(241,233,223,.75)'; ctx.fillText(`${Math.round(d)} m`, s.x, s.y - 20);
+    if (OBJ.has(p.i)) { ctx.fillStyle = AMBER; ctx.fillText('OBJECTIVE', s.x, s.y - 34); ctx.strokeStyle = AMBER; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(s.x, s.y, 20, 0, 7); ctx.stroke(); }
   }
   for (const e of S.ents) {
     if (e.id === S.control || (mode === 'cmd' && e.team === 1 && !sim.sees(0, e))) continue;
@@ -1629,7 +1642,7 @@ const BRIEF = [
   ['SEAT', 'Press Z: launch a cruise missile and fly it into the enemy. Click detonates.', () => stats.flew && !KINDS[me().kind].guided],
   ['ALL', `Bring down the enemy ${FOEBASE}. Use the map for the war, the field for the fight, the seat for the kill.`, () => S.over && S.winner === 0],
 ];
-let briefI = Q.has('nobrief') || AUTO ? BRIEF.length : 0, briefT = 0, briefShown = -1;
+let briefI = Q.has('nobrief') || AUTO || MI.id !== 1 ? BRIEF.length : 0, briefT = 0, briefShown = -1;
 function briefFrame(dt) {
   if (!running || briefI >= BRIEF.length) { if (briefShown !== briefI) { briefShown = briefI; $('#brief').hidden = true; } return; }
   if ((briefT -= dt) <= 0) { briefT = 0.25; if (BRIEF[briefI][2]()) { briefI++; sfx.chime(); if (briefI >= BRIEF.length) say('Demo complete.', TCSS[0]); } }
@@ -1646,6 +1659,14 @@ function hud(dt) {
   $('#units').textContent = `${n} / ${CAP}`;
   $('#clock').textContent = `${Math.floor(S.time / 60)}:${String(Math.floor(S.time % 60)).padStart(2, '0')}`;
   $('#fps').textContent = `${Math.round(fpsNow)} fps`;
+  { const M = S.mission, fmt = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+    if (M.type === 'hold') {
+      const names = M.pylons.map(i => 'ABCDE'[i]).join(' and '), st = S.holder === 0 ? 'YOU HOLD IT' : S.holder === 1 ? 'THE ENEMY HOLDS IT' : 'NOBODY HOLDS IT';
+      $('#objective').innerHTML = `<small>OBJECTIVE · MISSION ${MI.id}</small>Hold pylon ${names} for ${fmt(M.need)}<em>or destroy the enemy ${FOEBASE}</em><div class="st s${S.holder}">${st}</div>`
+        + `<div class="clock"><span>You</span><div class="bar"><i style="width:${clamp(S.hold[0] / M.need, 0, 1) * 100}%"></i></div><span>${fmt(S.hold[0])}</span></div>`
+        + `<div class="clock foe"><span>Enemy</span><div class="bar"><i style="width:${clamp(S.hold[1] / M.need, 0, 1) * 100}%"></i></div><span>${fmt(S.hold[1])}</span></div>`;
+    } else $('#objective').innerHTML = `<small>OBJECTIVE · MISSION ${MI.id}</small>Destroy the enemy ${FOEBASE}<em>and keep your ${BASE} alive</em>`;
+  }
   $('#vsh').parentNode.style.display = K.shield && mode === 'unit' ? '' : 'none'; if (K.shield) $('#vsh').style.width = `${clamp(e.sh / K.shield, 0, 1) * 100}%`;
   $('#vname').textContent = mapOpen ? 'Map' : mode === 'cmd' ? 'Field view' : K.name; $('#vhp').style.width = mode === 'cmd' ? '0' : `${clamp(e.hp / K.hp, 0, 1) * 100}%`;
   if (mode === 'cmd') { const by = {}; for (const id of sel) { const u = sim.byId(id); if (u) by[KINDS[u.kind].name] = (by[KINDS[u.kind].name] || 0) + 1; } $('#vsub').textContent = sel.size ? Object.entries(by).map(([k, v]) => `${v} ${k}`).join(', ') : 'nothing selected'; }
@@ -1664,7 +1685,7 @@ function hud(dt) {
     $('#end').hidden = false; if (locked()) document.exitPointerLock();
     const won = S.winner === 0, t = $('#clock').textContent;
     $('#endt').textContent = won ? 'VICTORY' : 'DEFEAT'; $('#endt').style.color = TCSS[won ? 0 : 1];
-    $('#endp').textContent = won ? `You destroyed the enemy ${FOEBASE} in ${t}.` : `The enemy destroyed your ${BASE} after ${t}.`;
+    $('#endp').textContent = S.won === 'hold' ? (won ? `You held the objective for the full time. Mission ${MI.id} complete in ${t}, against the ${LEVEL} commander.` : `The enemy held the objective for the full time. Mission ${MI.id} lost after ${t}.`) : won ? `You destroyed the enemy ${FOEBASE} in ${t}, against the ${LEVEL} commander.` : `The enemy destroyed your ${BASE} after ${t}.`;
   }
 }
 
@@ -1679,5 +1700,5 @@ function frame(now) {
   drawOverlay(dt); hud(dt);
 }
 requestAnimationFrame(frame);
-window.__game = { levelUp, levelDown, audio: () => !!ac, level, wheel: out => wheelStep(out, performance.now() + 1e6 * (wheelN++)), brief: () => briefI, stats, eyesOn, zoomed: () => zoom || zoomMouse, screenOf, MINI, cmd, state: () => ({ mode, pending, fp, mapOpen, glass: seeMap, mapFull }), mapRect, sim, S, errors, enter, tryBuild, sendHere, sel, frames: () => frames, set: o => { if ('map' in o) mapOpen = o.map; if ('yaw' in o) camYaw = o.yaw; if ('pitch' in o) camPitch = o.pitch; if ('fire' in o) firing = o.fire; }, keys };
+window.__game = { mission: MI, difficulty: LEVEL, levelUp, levelDown, audio: () => !!ac, level, wheel: out => wheelStep(out, performance.now() + 1e6 * (wheelN++)), brief: () => briefI, stats, eyesOn, zoomed: () => zoom || zoomMouse, screenOf, MINI, cmd, state: () => ({ mode, pending, fp, mapOpen, glass: seeMap, mapFull }), mapRect, sim, S, errors, enter, tryBuild, sendHere, sel, frames: () => frames, set: o => { if ('map' in o) mapOpen = o.map; if ('yaw' in o) camYaw = o.yaw; if ('pitch' in o) camPitch = o.pitch; if ('fire' in o) firing = o.fire; }, keys };
 if (Q.has('smoke')) import('./test/smoke.js');

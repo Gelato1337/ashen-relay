@@ -51,9 +51,22 @@ mouse. Units you are not driving follow their orders. The demo mission gives ten
 levels (`?nobrief` turns it off). Tab opens the map from anywhere, M is a see-through map while driving, Ctrl+M returns
 to the base with the map open, Z flies a cruise missile by hand.
 
+## Missions and the enemy commander
+
+- **Mission 1, Breakthrough:** destroy the enemy base.
+- **Mission 2, The Crossing:** own pylon C for three minutes in total, or destroy the enemy base. The enemy has the
+  same clock and the same two ways to win.
+
+The computer commander has three levels (easy, medium, hard). It plays the strategy only, gives the orders a player
+gives on the map, and knows only what its units and Radars see. Easy and medium also get less income (0.5 and 0.85 of
+yours); hard gets the same as you. The hard level's settings were found by a self-play search (`test/train.mjs`) and
+checked on terrain the search had not seen. `node test/ladder.mjs 2` plays the levels against each other; add
+`'{}' equal` to compare them at equal income.
+
 ## URL switches
 
 - `?f=` and `?e=`: the player's and the enemy's faction (`foundry`, `drift`, `concord`, `tide`). The start screen sets these.
+- `?m=1` or `?m=2`: the mission. `?d=easy|medium|hard`: the enemy commander's level.
 - `?seed=N`: another terrain.
 - `?lowfx`: no shadows, no bloom, coarser ground, for slow machines.
 - `?cmd`: open in the free camera instead of the base seat.

@@ -56,6 +56,20 @@ const CAP_R = 80;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const angDiff = (a, b) => { let d = (a - b) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return d; };
 
+// Missions. 1: destroy the enemy base. 2: own the centre pylon until your clock reaches the time, or destroy the enemy
+// base; the enemy has the same clock and the same two ways to win.
+export const MISSIONS = {
+  1: { id: 1, name: 'Breakthrough', type: 'assault', seed: 7 },
+  2: { id: 2, name: 'The Crossing', type: 'hold', pylons: [2], need: 180, seed: 11 },
+};
+// How the computer commander plays at each level. All three follow the same rules as the player; only the easy and
+// medium ones get less income. think: seconds between decisions. rush: extra units wanted before attacking.
+// after: no attack before this time. go / flee: strength against what it can see, needed to attack / low enough to fall back.
+export const DIFF = {
+  easy:   { mul: 0.5,  think: 5,   rush: 4, after: 480, missiles: false, bank: 250, guns: 0, power: 1, radar: false, defend: false, retreat: false, counter: false, group: false, go: 0,   flee: 0,    squad: 1, guard: 1 },
+  medium: { mul: 0.85, think: 2.5, rush: 0, after: 240, missiles: true,  bank: 250, guns: 1, power: 1, radar: false, defend: true,  retreat: false, counter: false, group: true,  go: 0.9, flee: 0,    squad: 2, guard: 2 },
+  hard:   { mul: 1,    think: 1.2, rush: -1, after: 210, missiles: true, bank: 100, guns: 0, power: 5, radar: true,  defend: false, retreat: true,  counter: false, group: true,  go: 1.4, flee: 0.3, squad: 1, guard: 1, mass: true, eco: true },      // found by self-play search (test/train.mjs), checked on fresh terrain
+};
 export function createSim(seed = 7, opt = {}) {
   const fac = (opt.factions || ['foundry', 'tide']).map(f => FACTIONS[f]);
   let rs = seed >>> 0;
@@ -96,9 +110,10 @@ export function createSim(seed = 7, opt = {}) {
     time: 0, ents: [], proj: [], events: [], over: false, winner: -1, control: 0,
     pylons: PYLON_AT.map(([x, z], i) => ({ i, x, z, y: 0, owner: -1, p: 0 })),
     teams: [
-      { energy: 320, queue: [], ai: false, aiT: 1, cyc: 0, attack: false, mul: 1 },
-      { energy: 320, queue: [], ai: true, aiT: 1, cyc: 0, attack: false, mul: 0.7 },
+      { energy: 320, queue: [], ai: false, aiT: 1, cyc: 0, attack: false, mul: 1, diff: opt.diff0 || 'medium' },
+      { energy: 320, queue: [], ai: true, aiT: 1, cyc: 0, attack: false, mul: (DIFF[opt.difficulty] || DIFF.medium).mul, diff: DIFF[opt.difficulty] ? opt.difficulty : 'medium' },
     ],
+    mission: Object.assign({ type: 'assault' }, typeof opt.mission === 'object' ? opt.mission : MISSIONS[opt.mission] || {}), hold: [0, 0], holder: -1,
   };
   for (const p of S.pylons) p.y = ground(p.x, p.z);
   const ev = (t, o) => { if (S.events.length < 400) S.events.push(Object.assign({ t }, o)); };
@@ -325,29 +340,89 @@ export function createSim(seed = 7, opt = {}) {
   }
 
   // ---------- computer commander ----------
+  // The computer commander plays the strategy only: what to build, where to expand, when to attack, defend or fall back.
+  // It gives the same orders a player gives on the map and knows only what its own units and Radars can see.
+  const ROLE = { skiff: 'line', kite: 'air', lancer: 'range', gyre: 'air', drone: 'swarm', runner: 'line', shrike: 'splash', howl: 'siege', gale: 'splash',
+    warden: 'line', halo: 'mend', bastion: 'range', javelin: 'air', mote: 'swarm', lantern: 'splash', thresher: 'line' };
+  const worth = e => KINDS[e.kind].cost || 0;
+  function pickUnit(t, D, units, foes) {
+    const F = fac[t], T = S.teams[t];
+    if (!D.counter) return F.cycle[T.cyc % F.cycle.length];
+    // weigh each unit by what the enemy is fielding, then build what the army has least of for its weight
+    const n = foes.length || 1, swarm = foes.filter(e => worth(e) < 100).length / n, air = foes.filter(e => KINDS[e.kind].air).length / n, hard = foes.filter(e => KINDS[e.kind].hp >= 300 || KINDS[e.kind].building).length / n;
+    let best = null, bs = -1;
+    for (const k of F.units) {
+      const r = ROLE[k]; let w = r === 'line' ? 1.5 : r === 'mend' ? 0.35 : r === 'swarm' ? 0.8 : 1;
+      if (foes.length >= 3) { if (r === 'splash') w *= 1 + swarm * 2.2; if (r === 'air' || r === 'line') w *= 1 + air * 1.2; if (r === 'range' || r === 'siege') w *= 1 + hard * 2; }
+      if (r === 'mend' && units.filter(u => u.kind === k).length >= 2) w = 0;
+      const have = units.filter(u => u.kind === k).length + T.queue.filter(q => q.kind === k).length, s = w / (have + 1);
+      if (s > bs) { bs = s; best = k; }
+    }
+    return best;
+  }
   function commander(t) {
-    const T = S.teams[t], units = army(t);
-    if (T.energy >= MISSILE.cost + 250 && !(T.strikeCd > 0)) {     // a missile at a Gun Station, else at the thickest knot of enemies
-      const foes = S.ents.filter(e => e.alive && e.team !== t && !KINDS[e.kind].base && !KINDS[e.kind].air && sees(t, e));
-      let best = foes.find(e => e.kind === 'gun'), bn = 2;
-      if (!best) for (const e of foes) { const n = foes.filter(o => (o.x - e.x) ** 2 + (o.z - e.z) ** 2 < 40 * 40).length; if (n > bn) { bn = n; best = e; } }
+    const T = S.teams[t], D = DIFF[T.diff] || DIFF.medium, F = fac[t], units = army(t), base = relays[t], foeBase = relays[1 - t];
+    const foes = S.ents.filter(e => e.alive && e.team !== t && !KINDS[e.kind].base && sees(t, e));
+    const mine = buildings(t), count = k => mine.filter(b => b.kind === k).length + T.queue.filter(q => q.kind === k).length;
+    // ---- production
+    if (D.missiles && T.energy >= MISSILE.cost + D.bank && !(T.strikeCd > 0)) {     // a missile at a Gun Station, else at the thickest knot of enemies
+      const g = foes.filter(e => !KINDS[e.kind].air); let best = g.find(e => e.kind === 'gun'), bn = 2;
+      if (!best) for (const e of g) { const n = g.filter(o => (o.x - e.x) ** 2 + (o.z - e.z) ** 2 < 40 * 40).length; if (n > bn) { bn = n; best = e; } }
       if (best) strike(t, best.x, best.z);
     }
-    const mine = buildings(t), has = k => mine.some(b => b.kind === k) || T.queue.some(q => q.kind === k);
-    if (S.time > 70 && !has('power') && T.energy >= KINDS.power.cost) build(t, 'power');
-    else if (S.time > 150 && !has('gun') && T.energy >= KINDS.gun.cost) build(t, 'gun');
-    else if (!build(t, fac[t].cycle[T.cyc % fac[t].cycle.length])) T.cyc++;
-    if (units.length >= fac[t].rush && S.time > 240) T.attack = true; else if (units.length <= 3) T.attack = false;
+    const wantPower = count('power') < D.power && S.time > (D.eco ? 30 + 45 * count('power') : 55 + 75 * count('power')), wantGun = D.guns && S.time > 150 && count('gun') < D.guns, wantRadar = D.radar && S.time > 210 && !count('radar');
+    if (wantPower && T.energy >= KINDS.power.cost) build(t, 'power');
+    else if (wantGun && T.energy >= KINDS.gun.cost) build(t, 'gun');
+    else if (wantRadar && T.energy >= KINDS.radar.cost) build(t, 'radar');
+    else if (!(wantPower && units.length >= 4 && D.counter)) {          // the hard commander saves for its Power Stations once it has a few units
+      const k = pickUnit(t, D, units, foes);
+      if (!build(t, k)) T.cyc++; else if (units.length < 4) build(t, F.units[0]);
+    }
+    // ---- what must be answered now
+    const busy = new Set();
+    if (D.defend) {
+      const raid = foes.filter(e => Math.hypot(e.x - base.x, e.z - base.z) < 400);
+      if (raid.length) for (const u of units) if (Math.hypot(u.x - base.x, u.z - base.z) < 700 && !KINDS[u.kind].heal) { u.order = { x: raid[0].x, z: raid[0].z, am: true }; busy.add(u.id); }
+      for (const p of S.pylons) {             // a pylon of ours that is being taken: the nearest free units go back
+        if (p.owner !== t || !foes.some(e => Math.hypot(e.x - p.x, e.z - p.z) < CAP_R * 1.6)) continue;
+        units.filter(u => !busy.has(u.id) && !KINDS[u.kind].heal).sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z)).slice(0, D.squad + 1).forEach(u => { u.order = { x: p.x + (rnd() - 0.5) * 40, z: p.z + (rnd() - 0.5) * 40, am: true }; busy.add(u.id); });
+      }
+    }
+    // ---- posture: attack when strong enough, fall back when the fight is lost
+    const power = units.reduce((a, u) => a + worth(u) * (0.4 + 0.6 * u.hp / KINDS[u.kind].hp), 0), foePower = foes.reduce((a, e) => a + (worth(e) || 250), 0) + 1;
+    const goal = S.mission.type === 'hold' ? S.mission.pylons.map(i => S.pylons[i]) : [];
+    const goalHeld = goal.length && goal.every(p => p.owner === t);
+    if (!T.attack && units.length >= F.rush + D.rush && S.time > D.after && (!D.group || power >= foePower * D.go || units.length >= F.cap - 2)) T.attack = true;
+    else if (T.attack && (units.length <= 3 || (D.retreat && power < foePower * D.flee && units.length < F.rush))) { T.attack = false; if (D.retreat) for (const u of units) if (!busy.has(u.id)) { u.order = { x: base.x + (rnd() - 0.5) * 120, z: base.z + (rnd() - 0.5) * 120, am: false }; busy.add(u.id); } }
+    // the attack goes for the objective; with none, a careful commander takes the enemy's pylons before the base
+    let target = foeBase;
+    if (goal.length) target = goalHeld ? null : goal.find(p => p.owner !== t);
+    else if (D.group) { const theirs = S.pylons.filter(p => p.owner === 1 - t).sort((a, b) => Math.hypot(a.x - base.x, a.z - base.z) - Math.hypot(b.x - base.x, b.z - base.z)); if (theirs.length && units.length < F.cap - 3) target = theirs[0]; }
+    // ---- guards stay on a held objective; everyone else gets a task
+    if (goal.length) for (const p of goal) if (p.owner === t) units.filter(u => !busy.has(u.id) && Math.hypot(u.x - p.x, u.z - p.z) < 130).slice(0, D.guard).forEach(u => busy.add(u.id));
+    // the hard commander attacks as one body: gather at the pylon nearest the target, then go together
+    if (D.mass && T.attack && target && target.alive !== false) {
+      const body = units.filter(u => !busy.has(u.id) && u.id !== S.control && !KINDS[u.kind].heal);
+      const own = S.pylons.filter(p => p.owner === t).sort((a, b) => Math.hypot(a.x - target.x, a.z - target.z) - Math.hypot(b.x - target.x, b.z - target.z))[0] || base;
+      const stage = Math.hypot(own.x - target.x, own.z - target.z) < Math.hypot(base.x - target.x, base.z - target.z) ? own : base;
+      const there = body.filter(u => Math.hypot(u.x - stage.x, u.z - stage.z) < 150), gone = body.filter(u => u.wave === T.waveN);
+      if (T.wave !== 'go' && there.length >= Math.max(4, body.length * 0.7)) { T.wave = 'go'; T.waveN = (T.waveN || 0) + 1; for (const u of there) u.wave = T.waveN; }
+      if (T.wave === 'go' && !gone.length) T.wave = 'gather';
+      for (const u of body) {
+        if (T.wave === 'go' && u.wave === T.waveN) { if (!u.order) u.order = { x: target.x + (rnd() - 0.5) * 110, z: target.z + (rnd() - 0.5) * 110, am: true }; }
+        else if (Math.hypot(u.x - stage.x, u.z - stage.z) > 110 && !(u.order && Math.hypot(u.order.x - stage.x, u.order.z - stage.z) < 120)) u.order = { x: stage.x + (rnd() - 0.5) * 120, z: stage.z + (rnd() - 0.5) * 120, am: true };
+      }
+      if (T.wave === 'go') { const late = body.filter(u => u.wave !== T.waveN && Math.hypot(u.x - stage.x, u.z - stage.z) < 150); if (late.length >= 4) for (const u of late) u.wave = T.waveN; }
+    } else if (D.mass) T.wave = 'gather';
     const free = S.pylons.filter(p => p.owner !== t), load = new Map();
     for (const u of units) {
-      if (u.order || u.id === S.control || KINDS[u.kind].heal) continue;
-      if (T.attack && relays[1 - t].alive) { const r = relays[1 - t]; u.order = { x: r.x + (rnd() - 0.5) * 120, z: r.z + (rnd() - 0.5) * 120, am: true }; continue; }
+      if (u.order || u.id === S.control || KINDS[u.kind].heal || busy.has(u.id)) continue;
+      if (T.attack && target && target.alive !== false && !D.mass) { u.order = { x: target.x + (rnd() - 0.5) * 110, z: target.z + (rnd() - 0.5) * 110, am: true }; continue; }
+      if (T.attack && target && target.alive !== false && D.mass) continue;      // handled as one body below
       let best = null, bs = 1e9;
-      for (const p of free) { const s = Math.hypot(p.x - u.x, p.z - u.z) + 160 * (load.get(p) || 0); if (s < bs) { bs = s; best = p; } }
-      if (best) {
-        load.set(best, (load.get(best) || 0) + 1);
-        if (Math.hypot(best.x - u.x, best.z - u.z) > 45) u.order = { x: best.x + (rnd() - 0.5) * 50, z: best.z + (rnd() - 0.5) * 50, am: true };
-      }
+      for (const p of free) { const s = Math.hypot(p.x - u.x, p.z - u.z) + 170 * Math.max(0, (load.get(p) || 0) - D.squad + 1) - (goal.includes(p) ? 500 : 0) + (D.group ? Math.hypot(p.x - base.x, p.z - base.z) * 0.4 : 0); if (s < bs) { bs = s; best = p; } }
+      if (best) { load.set(best, (load.get(best) || 0) + 1); if (Math.hypot(best.x - u.x, best.z - u.z) > 45) u.order = { x: best.x + (rnd() - 0.5) * 50, z: best.z + (rnd() - 0.5) * 50, am: true }; }
+      else if (goalHeld) { const p = goal[u.id % goal.length]; if (Math.hypot(p.x - u.x, p.z - u.z) > 70) u.order = { x: p.x + (rnd() - 0.5) * 80, z: p.z + (rnd() - 0.5) * 80, am: true }; }
     }
   }
 
@@ -366,7 +441,7 @@ export function createSim(seed = 7, opt = {}) {
         const u = q.x != null ? spawn(q.kind, t, q.x, q.z) : spawn(q.kind, t, r.x + Math.sin(a) * d, r.z + Math.cos(a) * d);
         ev('spawn', { id: u.id, kind: q.kind, team: t, x: u.x, y: u.y, z: u.z });
       }
-      if (T.ai && (T.aiT -= dt) <= 0) { T.aiT = 2.5; commander(t); }
+      if (T.ai && (T.aiT -= dt) <= 0) { T.aiT = (DIFF[T.diff] || DIFF.medium).think; commander(t); }
     }
     const lim = WORLD - 40;
     for (const e of S.ents) {
@@ -444,6 +519,13 @@ export function createSim(seed = 7, opt = {}) {
       if (p.p >= 1) p.owner = 0; else if (p.p <= -1) p.owner = 1;
       else if ((p.owner === 0 && p.p <= 0) || (p.owner === 1 && p.p >= 0)) p.owner = -1;
       if (p.owner !== was) ev('cap', { i: p.i, owner: p.owner, was });
+    }
+    // the hold missions: a clock runs for whoever owns every objective pylon
+    if (S.mission.type === 'hold' && !S.over) {
+      const h = [0, 1].find(t => S.mission.pylons.every(i => S.pylons[i].owner === t)), was = S.holder;
+      S.holder = h === undefined ? -1 : h;
+      if (S.holder !== was) ev('holder', { team: S.holder, was });
+      if (S.holder >= 0 && (S.hold[S.holder] += dt) >= S.mission.need) { S.over = true; S.winner = S.holder; S.won = 'hold'; ev('held', { team: S.holder }); }
     }
   }
 

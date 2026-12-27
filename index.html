@@ -32,12 +32,23 @@
   #build button small { display: block; color: var(--dim); }
   #build button i { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--me); width: 0; }
   #queue { color: var(--dim); align-self: center; min-width: 70px; }
-  #brief { position: fixed; top: 300px; left: 46px; width: 270px; padding: 10px 12px; background: rgba(6, 10, 16, .72); border-left: 2px solid var(--me); color: var(--ink); pointer-events: none; }
+  #brief { position: fixed; top: 420px; left: 46px; width: 270px; padding: 10px 12px; background: rgba(6, 10, 16, .72); border-left: 2px solid var(--me); color: var(--ink); pointer-events: none; }
   #brief small { display: block; color: var(--dim); letter-spacing: .12em; font-size: 10px; margin-bottom: 5px; }
   #brief b { font-weight: 600; } #brief .lvSEAT { color: #fff; } #brief .lvFIELD { color: var(--me); } #brief .lvMAP { color: #ffc46b; } #brief .lvALL { color: var(--foe); }
   #brief.new { animation: briefIn .9s ease-out; }
   @keyframes briefIn { 0% { background: rgba(79, 240, 208, .5); transform: translateX(-10px); } 100% { background: rgba(6, 10, 16, .72); transform: none; } }
-  #log { position: fixed; top: 150px; left: 14px; color: var(--ink); text-shadow: 0 1px 3px #000; pointer-events: none; }
+  #objective { top: 156px; left: 14px; width: 222px; border-color: rgba(255, 196, 107, .55); font-size: 13px; color: var(--ink); }
+  #objective small { display: block; color: #ffc46b; letter-spacing: .12em; font-size: 10px; margin-bottom: 4px; }
+  #objective em { display: block; font-style: normal; color: var(--dim); font-size: 11.5px; }
+  #objective .st { margin: 7px 0 2px; font-size: 11px; letter-spacing: .08em; color: var(--dim); } #objective .s0 { color: var(--me); } #objective .s1 { color: var(--foe); }
+  #objective .clock { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--me); } #objective .clock span:first-child { width: 42px; } #objective .clock .bar { flex: 1; margin: 0; }
+  #objective .clock.foe { color: var(--foe); } #objective .clock.foe i { background: var(--foe); }
+  #missions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 14px 0 8px; }
+  #missions a { padding: 10px 12px; border: 1px solid rgba(255, 255, 255, .2); color: var(--dim); text-decoration: none; }
+  #missions a b { display: block; letter-spacing: .14em; color: var(--ink); margin-bottom: 6px; font-weight: 500; }
+  #missions a.on { border-color: #ffc46b; background: rgba(255, 196, 107, .08); } #missions a.on b { color: #ffc46b; }
+  #level { color: var(--dim); margin-bottom: 4px; } #level a { color: var(--dim); margin-left: 12px; text-decoration: none; padding: 2px 8px; border: 1px solid transparent; } #level a.on { color: #ffc46b; border-color: #ffc46b; }
+  #log { position: fixed; top: 300px; left: 14px; color: var(--ink); text-shadow: 0 1px 3px #000; pointer-events: none; }
   #log div { transition: opacity 1s; }
   #keys { position: fixed; right: 14px; bottom: 204px; color: var(--dim); text-align: right; text-shadow: 0 1px 3px #000; pointer-events: none; }
   #keys kbd { color: var(--ink); }
@@ -81,6 +92,7 @@
 <div class="panel" id="foe"><div id="foename">Enemy</div><div class="bar"><i id="foehp"></i></div></div>
 <div class="panel" id="veh"><div class="name" id="vname">Relay</div><div class="bar"><i id="vhp"></i></div><div class="bar sh"><i id="vsh"></i></div><div id="vsub" style="color:var(--dim);margin-top:5px"></div></div>
 <div class="panel" id="build"></div>
+<div class="panel" id="objective"></div>
 <div id="log"></div>
 <div id="brief" hidden></div>
 <div id="keys"><kbd>Tab</kbd> map · <kbd>F</kbd> enter unit · <kbd>R</kbd> <span class="basename">Relay</span> · <kbd>C</kbd> next unit · <kbd>E</kbd> send units here</div>
@@ -88,7 +100,9 @@
 <div class="screen" id="start">
   <div class="card">
     <h1>ASHEN RELAY</h1>
-    <p>Demo mission. One battle, three levels, one mouse wheel: the <b style="color:#fff">SEAT</b> inside a machine, the <b style="color:var(--me)">FIELD</b> above the fight, and the <b style="color:#ffc46b">MAP</b> of the whole war. Roll the wheel back to rise, forward to drop in. Ten objectives walk you through all three.</p>
+    <p>One battle on three levels, joined by the T and G keys or the mouse wheel: the <b style="color:#fff">SEAT</b> inside a machine, the <b style="color:var(--me)">FIELD</b> above the fight, and the <b style="color:#ffc46b">MAP</b> of the whole war.</p>
+    <div id="missions"></div>
+    <div id="level"></div>
     <div id="factions"></div>
     <div id="enemy"></div>
     <details id="controls"><summary>All controls</summary>

@@ -1,5 +1,5 @@
 // Plays whole matches without a browser and checks the rules hold together.
-import { createSim, KINDS, FACTIONS } from '../sim.js';
+import { createSim, KINDS, FACTIONS, MISSIONS, DIFF } from '../sim.js';
 
 const DT = 1 / 30;
 let failed = 0;
@@ -61,7 +61,7 @@ for (const seed of [7, 8, 9]) {
   let won = 0, n = 0;
   for (const f of [['foundry', 'tide'], ['tide', 'foundry']]) for (const seed of [7, 8]) {
     let acc = 0; n++;
-    const g = createSim(seed, { factions: f });
+    const g = createSim(seed, { factions: f, difficulty: 'easy' });
     while (!g.S.over && g.S.time < 2400) {
       if ((acc += DT) > 3) {
         acc = 0;
@@ -76,7 +76,7 @@ for (const seed of [7, 8, 9]) {
     console.log(`scripted ${f[0]} player, seed ${seed}: winner ${g.S.winner} at ${mmss(g.S.time)}`);
     if (g.S.winner === 0) won++;
   }
-  check(won >= 3, `a player who builds and attacks wins the demo (${won} of ${n} matches)`);
+  check(won >= 3, `a player who builds and attacks beats the easy commander (${won} of ${n} matches)`);
 }
 
 // 5. Faction balance: computer against computer on equal income, every pairing, each faction on each side of the map.
@@ -193,6 +193,28 @@ for (const seed of [7, 8, 9]) {
   for (let i = 0; i < 25 / DT && m2.alive; i++) g.step(DT, { yaw: 0, pitch: 0.3, mx: 0, sx: 0, fire: false });
   check(!m2.alive, 'a guided missile goes off when its fuel runs out');
   check(g.army(0).every(u => u.kind !== 'cruise'), 'a missile is never part of the army');
+}
+
+// 11. Missions and commander levels.
+{
+  const g = createSim(11, { mission: 2 }), S = g.S; S.teams[1].ai = false;
+  check(S.mission.type === 'hold' && S.mission.pylons[0] === 2 && S.mission.need === 180, 'mission 2 asks for the centre pylon for three minutes');
+  const u = g.army(0); u.forEach(e => { e.x = (Math.random() - 0.5) * 30; e.z = (Math.random() - 0.5) * 30; e.home = { x: e.x, z: e.z }; });
+  for (let i = 0; i < 20 / DT; i++) g.step(DT, null);
+  check(S.holder === 0 && S.hold[0] > 3 && S.hold[1] === 0, 'the clock runs for the side that owns the objective');
+  const h0 = S.hold[0]; S.pylons[2].owner = -1; S.pylons[2].p = 0; u.forEach(e => { e.x += 500; e.home = { x: e.x, z: e.z }; });
+  for (let i = 0; i < 3 / DT; i++) g.step(DT, null);
+  check(S.holder === -1 && Math.abs(S.hold[0] - h0) < 0.1, 'the clock stops when the objective is lost, and keeps its time');
+  S.hold[0] = 179.5; S.pylons[2].owner = 0; S.pylons[2].p = 1; u.forEach(e => { e.x -= 500; e.home = { x: e.x, z: e.z }; });
+  for (let i = 0; i < 2 / DT && !S.over; i++) g.step(DT, null);
+  check(S.over && S.winner === 0 && S.won === 'hold', 'reaching the time wins the mission');
+  const g2 = createSim(11, { mission: 2 }); g2.relays[1].hp = 1; g2.S.proj.push({ x: g2.relays[1].x, y: g2.relays[1].y, z: g2.relays[1].z - 3, vx: 0, vy: 0, vz: 30, life: 1, dmg: 50, team: 0, splash: 0 });
+  g2.step(DT, null);
+  check(g2.S.over && g2.S.winner === 0 && g2.S.won !== 'hold', 'destroying the enemy base also wins mission 2');
+  // each level must beat the one below it, with its own income, on both missions
+  const ids = Object.keys(FACTIONS);
+  const duel = (a, b, m) => { let wa = 0, n = 0; for (const fa of ids) for (const fb of ids) for (const flip of [0, 1]) { const d = flip ? [b, a] : [a, b], g = createSim(MISSIONS[m].seed + 1, { factions: [fa, fb], diff0: d[0], difficulty: d[1], mission: m }); g.S.teams[0].ai = true; g.S.teams[0].mul = DIFF[d[0]].mul; while (!g.S.over && g.S.time < 2400) { g.step(DT, null); g.S.events.length = 0; } n++; if (g.S.over && (g.S.winner === 0) !== !!flip) wa++; } return [wa, n]; };
+  for (const m of [1, 2]) for (const [a, b] of [['medium', 'easy'], ['hard', 'medium']]) { const [w, n] = duel(a, b, m); console.log(`mission ${m}: ${a} beats ${b} in ${w} of ${n}`); check(w >= n * 0.62, `mission ${m}: the ${a} commander beats the ${b} one`); }
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nall checks passed');
